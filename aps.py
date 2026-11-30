@@ -1,3 +1,5 @@
+import database
+from psycopg2 import IntegrityError
 import tkinter as tk
 from tkinter import ttk, messagebox
 from datetime import datetime, timedelta
@@ -22,7 +24,7 @@ class Product:
 
 @dataclass
 class Order:
-    id: int; product_id: int; start_after: datetime; deadline: datetime; penalty: float = 100.0
+    id: int; product_id: int; start_after: datetime; deadline: datetime; penalty: float = 100.0; weight: int = 1
 
 @dataclass
 class ScheduleItem:
@@ -33,37 +35,52 @@ class ScheduleItem:
 # ═══════════════════════════════════════════════════
 class DataManager:
     def __init__(self):
-        self.resources, self.products, self.ops, self.orders, self.schedule = [], [], [], [], []
-        self._ids = {"res": 1, "pt": 1, "op": 1, "ord": 1}
+        self.schedule = []
+        self.reload()
+
+    def reload(self):
+        self.resources = [Resource(**row) for row in database.get_resources()]
+        self.products = [Product(**row) for row in database.get_products()]
+        self.ops = [Operation(**row) for product in self.products
+                    for row in database.get_operations(product.id)]
+        self.orders = [Order(**row) for row in database.get_orders()]
 
     def add_res(self, n, c, t):
-        if not n or not c: return False
-        self.resources.append(Resource(self._ids["res"], n, c, t))
-        self._ids["res"] += 1; return True
+        if not n or not c or not t:
+            return False
+        database.add_record("resources", name=n, category=c, r_type=t)
+        self.reload()
+        return True
 
     def add_prod(self, n):
-        if not n: return None
-        p = Product(self._ids["pt"], n)
-        self.products.append(p); self._ids["pt"] += 1; return p
+        if not n:
+            return None
+        pid = database.add_record("products", name=n)
+        self.reload()
+        return Product(pid, n)
 
     def add_op(self, pid, n, dur, wt, mt):
         try:
-            p_id, d = int(pid), int(dur) # Валидация типов данных[cite: 6]
-            seq = len([o for o in self.ops if o.product_id == p_id]) + 1
-            self.ops.append(Operation(self._ids["op"], p_id, n, seq, d, wt, mt if mt else None))
-            self._ids["op"] += 1; return True
-        except: return False
+            pid = int(pid)
+            seq = max((op["seq"] for op in database.get_operations(pid)), default=0) + 1
+            database.add_record("operations", product_id=pid, name=n, seq=seq,
+                                dur=int(dur), worker_type=wt, machine_type=mt or None)
+        except (ValueError, IntegrityError):
+            return False
+        self.reload()
+        return True
 
     def add_order(self, pid, s_str, d_str):
         try:
-            p_id = int(pid)
-            s = datetime.strptime(s_str, "%d.%m.%Y %H:%M")
-            d = datetime.strptime(d_str, "%d.%m.%Y %H:%M")
-            self.orders.append(Order(self._ids["ord"], p_id, s, d))
-            self._ids["ord"] += 1; return True
-        except: return False
+            database.add_order(int(pid), datetime.strptime(s_str, "%d.%m.%Y %H:%M"),
+                               datetime.strptime(d_str, "%d.%m.%Y %H:%M"))
+        except (ValueError, IntegrityError):
+            return False
+        self.reload()
+        return True
 
     def build_schedule(self):
+        self.reload()
         self.schedule = []
         res_busy = {r.id: datetime.min for r in self.resources}
         # Алгоритм ASAP со сквозным поиском интервалов[cite: 2, 3]
@@ -98,7 +115,7 @@ class DataManager:
         for o in self.orders:
             o_ends = [i.end for i in self.schedule if i.order_id == o.id]
             if o_ends and max(o_ends) > o.deadline:
-                total += (max(o_ends) - o.deadline).total_seconds() / 3600 * o.penalty
+                total += (max(o_ends) - o.deadline).total_seconds() / 3600 * o.weight
         return round(total, 2)
 
 # ═══════════════════════════════════════════════════
@@ -111,6 +128,8 @@ class App(tk.Tk):
         self.geometry("1100x800")
         self.dm = DataManager()
         self._build_ui()
+        for page in (self.p1, self.p2, self.p3):
+            page.refresh()
 
     def _build_ui(self):
         nb = ttk.Notebook(self)
