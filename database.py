@@ -200,3 +200,17 @@ def remove_experiment_schema(name):
         raise ValueError("Invalid experiment schema name")
     with closing(connect()) as conn, conn, conn.cursor() as cur:
         cur.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(name)))
+def insert_source(table, values):
+    fields = (*FIELDS[table], "id")
+    if not values or set(values) - set(fields):
+        raise ValueError("Неизвестные поля")
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        ident = sql.Identifier(table)
+        cur.execute(sql.SQL("LOCK TABLE {} IN SHARE ROW EXCLUSIVE MODE").format(ident))
+        cur.execute(sql.SQL("INSERT INTO {} ({}) VALUES ({}) RETURNING id").format(
+            ident, sql.SQL(", ").join(map(sql.Identifier, values)),
+            sql.SQL(", ").join(sql.Placeholder() for _ in values)), tuple(values.values()))
+        key = cur.fetchone()[0]
+        if "id" in values:
+            cur.execute(sql.SQL("SELECT setval(pg_get_serial_sequence(%s,'id'),MAX(id)) FROM {}").format(ident), (table,))
+        return key
