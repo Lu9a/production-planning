@@ -188,3 +188,15 @@ def get_last_schedule():
         LEFT JOIN resources m ON m.id = s.machine_id
         ORDER BY s.order_id, op.seq, s.id
     """)
+
+def create_experiment_schema(name):
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(name)))
+
+
+def remove_experiment_schema(name):
+    import re
+    if not re.fullmatch(r"experiment_[0-9a-f]{32}", name):
+        raise ValueError("Invalid experiment schema name")
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(name)))
