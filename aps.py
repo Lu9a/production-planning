@@ -34,6 +34,39 @@ class ScheduleItem:
 # ═══════════════════════════════════════════════════
 #  МЕНЕДЖЕР ДАННЫХ И ЛОГИКА
 # ═══════════════════════════════════════════════════
+def plan(order_list, resource_list, operations):
+    schedule = []
+    res_busy = {r.id: datetime.min for r in resource_list}
+    # Алгоритм ASAP со сквозным поиском интервалов[cite: 2, 3]
+    for order in order_list:
+        ops = sorted([o for o in operations if o.product_id == order.product_id], key=lambda x: x.seq)
+        last_end = order.start_after
+        for op in ops:
+            workers = [r for r in resource_list if r.category == "Сотрудник" and r.r_type == op.worker_type]
+            machines = [r for r in resource_list if r.category == "Станок" and r.r_type == op.machine_type] if op.machine_type else [None]
+            if not workers or not machines: raise ValueError("Missing resource") 
+            curr, found, limit = last_end, False, 0
+            while not found and limit < 1000:
+                limit += 1
+                if curr.hour < 8: curr = curr.replace(hour=8, minute=0)
+                if curr.hour >= 16: curr = (curr + timedelta(days=1)).replace(hour=8, minute=0)
+                if curr + timedelta(minutes=op.dur) > curr.replace(hour=16, minute=0):
+                    curr = (curr + timedelta(days=1)).replace(hour=8, minute=0); continue
+                for w in workers:
+                    for m in machines:
+                        m_f = res_busy[m.id] if m else datetime.min
+                        if res_busy[w.id] <= curr and m_f <= curr:
+                            start, end = curr, curr + timedelta(minutes=op.dur)
+                            schedule.append(ScheduleItem(order.id, op.name, w.name, m.name if m else "-", start, end, op.id, w.id, m.id if m else None))
+                            res_busy[w.id], last_end, found = end, end, True
+                            if m: res_busy[m.id] = end
+                            break
+                    if found: break
+                if not found: curr += timedelta(minutes=15)
+            if not found: raise ValueError("Operation could not be scheduled")
+    return schedule
+
+
 class DataManager:
     def __init__(self):
         self.schedule = []
@@ -103,35 +136,7 @@ class DataManager:
 
     def build_schedule(self, rule="EDD"):
         self.reload()
-        self.schedule = []
-        res_busy = {r.id: datetime.min for r in self.resources}
-        # Алгоритм ASAP со сквозным поиском интервалов[cite: 2, 3]
-        for order in self.sort_orders(self.orders, rule):
-            ops = sorted([o for o in self.ops if o.product_id == order.product_id], key=lambda x: x.seq)
-            last_end = order.start_after
-            for op in ops:
-                workers = [r for r in self.resources if r.category == "Сотрудник" and r.r_type == op.worker_type]
-                machines = [r for r in self.resources if r.category == "Станок" and r.r_type == op.machine_type] if op.machine_type else [None]
-                if not workers: continue 
-                curr, found, limit = last_end, False, 0
-                while not found and limit < 1000:
-                    limit += 1
-                    if curr.hour < 8: curr = curr.replace(hour=8, minute=0)
-                    if curr.hour >= 16: curr = (curr + timedelta(days=1)).replace(hour=8, minute=0)
-                    if curr + timedelta(minutes=op.dur) > curr.replace(hour=16, minute=0):
-                        curr = (curr + timedelta(days=1)).replace(hour=8, minute=0); continue
-                    for w in workers:
-                        for m in machines:
-                            m_f = res_busy[m.id] if m else datetime.min
-                            if res_busy[w.id] <= curr and m_f <= curr:
-                                start, end = curr, curr + timedelta(minutes=op.dur)
-                                self.schedule.append(ScheduleItem(order.id, op.name, w.name, m.name if m else "-", start, end, op.id, w.id, m.id if m else None))
-                                res_busy[w.id], last_end, found = end, end, True
-                                if m: res_busy[m.id] = end
-                                break
-                        if found: break
-                    if not found: curr += timedelta(minutes=15)
-
+        self.schedule = plan(self.sort_orders(self.orders, rule), self.resources, self.ops)
         database.save_schedule(self.schedule)
 
     def evaluate_schedule(self):
