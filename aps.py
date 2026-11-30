@@ -29,6 +29,7 @@ class Order:
 @dataclass
 class ScheduleItem:
     order_id: int; op_name: str; worker_name: str; machine_name: str; start: datetime; end: datetime
+    operation_id: int; worker_id: int; machine_id: Optional[int]
 
 # ═══════════════════════════════════════════════════
 #  МЕНЕДЖЕР ДАННЫХ И ЛОГИКА
@@ -103,12 +104,14 @@ class DataManager:
                             m_f = res_busy[m.id] if m else datetime.min
                             if res_busy[w.id] <= curr and m_f <= curr:
                                 start, end = curr, curr + timedelta(minutes=op.dur)
-                                self.schedule.append(ScheduleItem(order.id, op.name, w.name, m.name if m else "-", start, end))
+                                self.schedule.append(ScheduleItem(order.id, op.name, w.name, m.name if m else "-", start, end, op.id, w.id, m.id if m else None))
                                 res_busy[w.id], last_end, found = end, end, True
                                 if m: res_busy[m.id] = end
                                 break
                         if found: break
                     if not found: curr += timedelta(minutes=15)
+
+        database.save_schedule(self.schedule)
 
     def get_penalty(self):
         total = 0.0

@@ -119,6 +119,17 @@ def init_from_csv(directory=None):
         for statement in schema.split(";"):
             if statement.strip().startswith("CREATE TABLE "):
                 cur.execute(statement.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", 1))
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS schedule_item (
+                id SERIAL PRIMARY KEY,
+                order_id INTEGER NOT NULL REFERENCES orders(id),
+                operation_id INTEGER NOT NULL REFERENCES operations(id),
+                worker_id INTEGER NOT NULL REFERENCES resources(id),
+                machine_id INTEGER REFERENCES resources(id),
+                start_at TIMESTAMP NOT NULL,
+                end_at TIMESTAMP NOT NULL CHECK (end_at > start_at)
+            )
+        """)
         cur.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS weight INTEGER NOT NULL DEFAULT 1 CHECK (weight BETWEEN 1 AND 5)")
         for table in ("resources", "products", "operations", "orders"):
             name = sql.Identifier(table)
@@ -152,3 +163,28 @@ def init_from_csv(directory=None):
             counts[table] = count
             print(f"{table}: загружено из CSV {count}")
     return counts
+
+def save_schedule(items):
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute("LOCK TABLE schedule_item IN SHARE ROW EXCLUSIVE MODE")
+        cur.execute("DELETE FROM schedule_item")
+        cur.executemany("""
+            INSERT INTO schedule_item
+                (order_id, operation_id, worker_id, machine_id, start_at, end_at)
+            VALUES (%s, %s, %s, %s, %s, %s)
+        """, [(i.order_id, i.operation_id, i.worker_id, i.machine_id, i.start, i.end)
+              for i in items])
+
+
+def get_last_schedule():
+    return _execute("""
+        SELECT s.order_id, op.name AS operation, w.name AS worker, m.name AS machine,
+               s.start_at, s.end_at,
+               MAX(s.end_at) OVER (PARTITION BY s.order_id) > o.deadline AS overdue
+        FROM schedule_item s
+        JOIN orders o ON o.id = s.order_id
+        JOIN operations op ON op.id = s.operation_id
+        JOIN resources w ON w.id = s.worker_id
+        LEFT JOIN resources m ON m.id = s.machine_id
+        ORDER BY s.order_id, op.seq, s.id
+    """)
