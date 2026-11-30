@@ -80,12 +80,33 @@ class DataManager:
         self.reload()
         return True
 
-    def build_schedule(self):
+    def sort_orders(self, orders, rule):
+        durations = {}
+        for op in self.ops:
+            durations[op.product_id] = durations.get(op.product_id, 0) + op.dur
+
+        def priority(order):
+            duration = durations.get(order.product_id, 0)
+            if rule == "FIFO":
+                return order.id
+            if rule == "EDD":
+                return order.deadline
+            if rule == "SPT":
+                return duration
+            if rule == "LPT":
+                return -duration
+            if rule == "WSPT":
+                return -order.weight / duration if duration else float("inf")
+            raise ValueError(f"Неизвестное правило: {rule}")
+
+        return sorted(orders, key=lambda order: (priority(order), order.id))
+
+    def build_schedule(self, rule="EDD"):
         self.reload()
         self.schedule = []
         res_busy = {r.id: datetime.min for r in self.resources}
         # Алгоритм ASAP со сквозным поиском интервалов[cite: 2, 3]
-        for order in sorted(self.orders, key=lambda x: x.deadline):
+        for order in self.sort_orders(self.orders, rule):
             ops = sorted([o for o in self.ops if o.product_id == order.product_id], key=lambda x: x.seq)
             last_end = order.start_after
             for op in ops:
@@ -212,6 +233,10 @@ class SchedPage(tk.Frame):
     def __init__(self, p, dm):
         super().__init__(p)
         self.dm = dm
+        tk.Label(self, text="Правило приоритета").pack()
+        self.rule = ttk.Combobox(self, values=("FIFO", "EDD", "SPT", "LPT", "WSPT"), state="readonly")
+        self.rule.set("EDD")
+        self.rule.pack()
         tk.Button(self, text="🚀 СФОРМИРОВАТЬ РАСПИСАНИЕ (ASAP)", bg="#22c55e", fg="white", font=("Arial", 10, "bold"), command=self.run).pack(pady=15)
         self.lbl = tk.Label(self, text="Итоговые штрафы: 0.0 руб.", font=("Arial", 12, "bold"), fg="#ef4444"); self.lbl.pack()
         self.tree = ttk.Treeview(self, columns=(1,2,3,4,5,6), show="headings")
@@ -219,7 +244,7 @@ class SchedPage(tk.Frame):
         self.tree.pack(fill="both", expand=True, padx=10, pady=10)
 
     def run(self):
-        self.dm.build_schedule()
+        self.dm.build_schedule(self.rule.get())
         self.tree.delete(*self.tree.get_children())
         for i in self.dm.schedule:
             self.tree.insert("", "end", values=(f"#{i.order_id}", i.op_name, i.worker_name, i.machine_name, i.start.strftime("%d.%m %H:%M"), i.end.strftime("%d.%m %H:%M")))
