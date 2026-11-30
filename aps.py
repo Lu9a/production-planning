@@ -134,13 +134,19 @@ class DataManager:
 
         database.save_schedule(self.schedule)
 
-    def get_penalty(self):
-        total = 0.0
-        for o in self.orders:
-            o_ends = [i.end for i in self.schedule if i.order_id == o.id]
-            if o_ends and max(o_ends) > o.deadline:
-                total += (max(o_ends) - o.deadline).total_seconds() / 3600 * o.weight
-        return round(total, 2)
+    def evaluate_schedule(self):
+        finish = {}
+        for item in self.schedule:
+            finish[item.order_id] = max(item.end, finish.get(item.order_id, item.end))
+        weighted = longest = 0.0
+        late = 0
+        for order in self.orders:
+            if order.id in finish and finish[order.id] > order.deadline:
+                hours = (finish[order.id] - order.deadline).total_seconds() / 3600
+                weighted += hours * order.weight
+                longest = max(longest, hours)
+                late += 1
+        return weighted, late, longest, max(finish.values(), default=None)
 
 # ═══════════════════════════════════════════════════
 #  ИНТЕРФЕЙС (Задания №4-5)
@@ -238,7 +244,7 @@ class SchedPage(tk.Frame):
         self.rule.set("EDD")
         self.rule.pack()
         tk.Button(self, text="🚀 СФОРМИРОВАТЬ РАСПИСАНИЕ (ASAP)", bg="#22c55e", fg="white", font=("Arial", 10, "bold"), command=self.run).pack(pady=15)
-        self.lbl = tk.Label(self, text="Итоговые штрафы: 0.0 руб.", font=("Arial", 12, "bold"), fg="#ef4444"); self.lbl.pack()
+        self.lbl = tk.Label(self, text="Показатели появятся после расчёта", font=("Arial", 12, "bold"), fg="#ef4444"); self.lbl.pack()
         self.tree = ttk.Treeview(self, columns=(1,2,3,4,5,6), show="headings")
         for i, h in enumerate(["Заказ", "Операция", "Исполнитель", "Оборудование", "Начало", "Конец"], 1): self.tree.heading(i, text=h)
         self.tree.pack(fill="both", expand=True, padx=10, pady=10)
@@ -248,7 +254,10 @@ class SchedPage(tk.Frame):
         self.tree.delete(*self.tree.get_children())
         for i in self.dm.schedule:
             self.tree.insert("", "end", values=(f"#{i.order_id}", i.op_name, i.worker_name, i.machine_name, i.start.strftime("%d.%m %H:%M"), i.end.strftime("%d.%m %H:%M")))
-        self.lbl.config(text=f"Итоговые штрафы: {self.dm.get_penalty()} руб.")
+        weighted, late, longest, end = self.dm.evaluate_schedule()
+        ending = end.strftime("%d.%m.%Y %H:%M") if end else "—"
+        self.lbl.config(text=f"Взвешенный штраф: {weighted:.2f} | Просрочено заказов: {late} | "
+                             f"Макс. просрочка: {longest:.2f} ч | Окончание: {ending}")
 
 if __name__ == "__main__":
     from database import init_from_csv
