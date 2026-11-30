@@ -12,7 +12,7 @@ FIELDS = {
     "resources": ("name", "category", "r_type"),
     "products": ("name",),
     "operations": ("product_id", "name", "seq", "dur", "worker_type", "machine_type"),
-    "orders": ("product_id", "start_after", "deadline", "penalty"),
+    "orders": ("product_id", "start_after", "deadline", "penalty", "weight"),
 }
 
 
@@ -90,3 +90,65 @@ def add_order(product_id, start_after, deadline, penalty=100):
 
 def delete_order(record_id):
     return delete_record("orders", record_id)
+import csv
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
+
+
+def _csv_value(field, value):
+    if value is None or not value.strip():
+        if field == "machine_type":
+            return None
+        raise ValueError(f"{field}: пустое значение")
+    if field in {"id", "seq", "dur", "product_id", "weight"}:
+        return int(value)
+    if field in {"start_after", "deadline"}:
+        return datetime.strptime(value, "%Y-%m-%d %H:%M")
+    if field == "penalty":
+        return Decimal(value)
+    return value.strip()
+
+
+def init_from_csv(directory=None):
+    directory = Path(directory) if directory else Path(__file__).with_name("data")
+    counts = {}
+    with closing(connect()) as conn, conn, conn.cursor() as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(48373118)")
+        # Reuse the original table definitions in the active schema.
+        schema = Path(__file__).with_name("create_tables.sql").read_text(encoding="utf-8-sig")
+        for statement in schema.split(";"):
+            if statement.strip().startswith("CREATE TABLE "):
+                cur.execute(statement.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", 1))
+        cur.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS weight INTEGER NOT NULL DEFAULT 1 CHECK (weight BETWEEN 1 AND 5)")
+        for table in ("resources", "products", "operations", "orders"):
+            name = sql.Identifier(table)
+            cur.execute(sql.SQL("SELECT count(*) FROM {}").format(name))
+            count = cur.fetchone()[0]
+            if count:
+                print(f"{table}: уже есть {count}, загрузка пропущена")
+                counts[table] = count
+                continue
+            fields = ("id", *FIELDS[table])
+            query = sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
+                name, sql.SQL(", ").join(map(sql.Identifier, fields)),
+                sql.SQL(", ").join(sql.Placeholder() for _ in fields))
+            with (directory / f"{table}.csv").open(encoding="utf-8-sig", newline="") as stream:
+                reader = csv.DictReader(stream)
+                missing = set(fields).difference(reader.fieldnames or ())
+                if missing:
+                    print(f"{table}.csv: отсутствуют колонки {sorted(missing)}, файл пропущен")
+                else:
+                    for row in reader:
+                        cur.execute("SAVEPOINT csv_row")
+                        try:
+                            cur.execute(query, tuple(_csv_value(f, row[f]) for f in fields))
+                            count += 1
+                        except (ValueError, InvalidOperation, psycopg2.DataError, psycopg2.IntegrityError) as err:
+                            cur.execute("ROLLBACK TO SAVEPOINT csv_row")
+                            print(f"{table}.csv, строка {reader.line_num}: {str(err).splitlines()[0]}")
+                        cur.execute("RELEASE SAVEPOINT csv_row")
+            if count:
+                cur.execute(sql.SQL("SELECT setval(pg_get_serial_sequence(%s, 'id'), MAX(id)) FROM {}").format(name), (table,))
+            counts[table] = count
+            print(f"{table}: загружено из CSV {count}")
+    return counts

@@ -204,4 +204,6 @@ class SchedPage(tk.Frame):
         self.lbl.config(text=f"Итоговые штрафы: {self.dm.get_penalty()} руб.")
 
 if __name__ == "__main__":
+    from database import init_from_csv
+    init_from_csv()
     App().mainloop()
