@@ -218,3 +218,14 @@ def insert_source(table, values):
         if "id" in values:
             cur.execute(sql.SQL("SELECT setval(pg_get_serial_sequence(%s,'id'),MAX(id)) FROM {}").format(ident), (table,))
         return key
+
+def timeline_rows():
+    return _execute("""
+        SELECT s.id, s.order_id, op.name AS operation, s.worker_id, s.machine_id,
+               w.name AS worker, m.name AS machine, s.start_at, s.end_at,
+               o.deadline, o.weight,
+               max(s.end_at) OVER (PARTITION BY s.order_id) > o.deadline AS overdue
+        FROM schedule_item s JOIN operations op ON op.id=s.operation_id
+        JOIN orders o ON o.id=s.order_id JOIN resources w ON w.id=s.worker_id
+        LEFT JOIN resources m ON m.id=s.machine_id ORDER BY s.start_at,s.id
+    """)

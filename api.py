@@ -149,4 +149,6 @@ def delete(entity: Entity, id: int):
         raise HTTPException(400,"На запись ссылаются другие строки")
     return {"deleted":id}
 
+from timeline import router as timeline_router
+app.router.routes.insert(0, timeline_router.routes[0])
 app.mount("/", StaticFiles(directory=Path(__file__).with_name("web"), html=True), name="web")
