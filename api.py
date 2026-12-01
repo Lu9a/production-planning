@@ -1,5 +1,8 @@
 import csv
 import io
+from pathlib import Path
+from time import perf_counter
+from fastapi.staticfiles import StaticFiles
 from datetime import datetime
 from typing import Literal
 from contextlib import asynccontextmanager
@@ -35,28 +38,40 @@ class Run(BaseModel):
     algorithm: Literal["priority","annealing"] = "priority"
     iterations: int = Field(300, ge=1, le=100000)
     seconds: float = Field(3, gt=0, le=60)
+    initial_temperature: float = Field(30, gt=0, le=1000000)
+    cooling: float = Field(0.995, gt=0, lt=1)
     seed: int = 42
 
 
 @app.post("/api/schedule/run")
-def run(settings: Run):
+def run(settings: Run, summary: bool = False):
+    start = perf_counter()
     m = DataManager()
     try:
         if settings.algorithm == "annealing":
-            items = optimize(m, settings.rule, settings.iterations, settings.seconds, settings.seed)
+            items = optimize(m, settings.rule, settings.iterations, settings.seconds, settings.seed, settings.initial_temperature, settings.cooling)
         else:
             items = plan(m.sort_orders(m.orders, settings.rule), m.resources, m.ops)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     db.save_schedule(items)
-    return db.get_last_schedule()
+    rows = db.get_last_schedule()
+    if summary:
+        m.schedule = items
+        penalty, late, _, _ = m.evaluate_schedule()
+        return dict(rows=rows, penalty=penalty, late=late, seconds=perf_counter()-start)
+    return rows
 
 
 @app.get("/api/schedule")
-def schedule():
+def schedule(sort: str = "", descending: bool = False):
     rows = db.get_last_schedule()
     if not rows:
         raise HTTPException(404, "Сохранённое расписание отсутствует")
+    if sort:
+        if sort not in rows[0]:
+            raise HTTPException(400,"Неизвестный столбец")
+        rows.sort(key=lambda r: (r[sort] is None,r[sort]),reverse=descending)
     return rows
 
 
@@ -87,7 +102,7 @@ def read(entity: Entity):
 
 
 def insert(entity, raw):
-    optional = {"machine_type","weight","penalty"}
+    optional = {"machine_type","weight","penalty","quantity"}
     missing = set(db.FIELDS[entity]) - optional - raw.keys()
     if missing:
         raise ValueError("Отсутствуют поля: " + ", ".join(sorted(missing)))
@@ -133,3 +148,5 @@ def delete(entity: Entity, id: int):
     except psycopg2.IntegrityError:
         raise HTTPException(400,"На запись ссылаются другие строки")
     return {"deleted":id}
+
+app.mount("/", StaticFiles(directory=Path(__file__).with_name("web"), html=True), name="web")

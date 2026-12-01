@@ -12,7 +12,7 @@ FIELDS = {
     "resources": ("name", "category", "r_type"),
     "products": ("name",),
     "operations": ("product_id", "name", "seq", "dur", "worker_type", "machine_type"),
-    "orders": ("product_id", "start_after", "deadline", "penalty", "weight"),
+    "orders": ("product_id", "start_after", "deadline", "penalty", "weight", "quantity"),
 }
 
 
@@ -100,7 +100,7 @@ def _csv_value(field, value):
         if field == "machine_type":
             return None
         raise ValueError(f"{field}: пустое значение")
-    if field in {"id", "seq", "dur", "product_id", "weight"}:
+    if field in {"id", "seq", "dur", "product_id", "weight", "quantity"}:
         return int(value)
     if field in {"start_after", "deadline"}:
         return datetime.strptime(value, "%Y-%m-%d %H:%M")
@@ -131,6 +131,7 @@ def init_from_csv(directory=None):
             )
         """)
         cur.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS weight INTEGER NOT NULL DEFAULT 1 CHECK (weight BETWEEN 1 AND 5)")
+        cur.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0)")
         for table in ("resources", "products", "operations", "orders"):
             name = sql.Identifier(table)
             cur.execute(sql.SQL("SELECT count(*) FROM {}").format(name))
@@ -139,12 +140,15 @@ def init_from_csv(directory=None):
                 print(f"{table}: уже есть {count}, загрузка пропущена")
                 counts[table] = count
                 continue
-            fields = ("id", *FIELDS[table])
+            fields = ("id", *(f for f in FIELDS[table] if f != "quantity"))
             query = sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
                 name, sql.SQL(", ").join(map(sql.Identifier, fields)),
                 sql.SQL(", ").join(sql.Placeholder() for _ in fields))
             with (directory / f"{table}.csv").open(encoding="utf-8-sig", newline="") as stream:
                 reader = csv.DictReader(stream)
+                if table == "orders" and "quantity" in (reader.fieldnames or ()):
+                    fields += ("quantity",)
+                    query = sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(name, sql.SQL(", ").join(map(sql.Identifier, fields)), sql.SQL(", ").join(sql.Placeholder() for _ in fields))
                 missing = set(fields).difference(reader.fieldnames or ())
                 if missing:
                     print(f"{table}.csv: отсутствуют колонки {sorted(missing)}, файл пропущен")

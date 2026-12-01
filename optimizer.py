@@ -4,7 +4,7 @@ from time import perf_counter
 from aps import plan
 
 
-def optimize(manager, rule, iterations, seconds, seed):
+def optimize(manager, rule, iterations, seconds, seed, initial_temperature=30.0, cooling=0.995):
     rng = random.Random(seed)
     current = manager.sort_orders(manager.orders, rule)
     deadline = perf_counter() + seconds
@@ -15,7 +15,7 @@ def optimize(manager, rule, iterations, seconds, seed):
 
     cost, best = score(current)
     best_cost = cost
-    temperature = max(1, cost / max(1, len(current)))
+    temperature = initial_temperature
     for _ in range(iterations):
         if len(current) < 2 or perf_counter() >= deadline:
             break
@@ -27,6 +27,6 @@ def optimize(manager, rule, iterations, seconds, seed):
             best_cost, best = value, schedule
         if value <= cost or rng.random() < math.exp((cost - value) / temperature):
             current, cost = candidate, value
-        temperature = max(0.000001, temperature * 0.995)
+        temperature = max(0.000001, temperature * cooling)
     manager.schedule = best
     return best

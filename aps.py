@@ -24,7 +24,7 @@ class Product:
 
 @dataclass
 class Order:
-    id: int; product_id: int; start_after: datetime; deadline: datetime; penalty: float = 100.0; weight: int = 1
+    id: int; product_id: int; start_after: datetime; deadline: datetime; penalty: float = 100.0; weight: int = 1; quantity: int = 1
 
 @dataclass
 class ScheduleItem:
@@ -41,7 +41,7 @@ def plan(order_list, resource_list, operations):
     for order in order_list:
         ops = sorted([o for o in operations if o.product_id == order.product_id], key=lambda x: x.seq)
         last_end = order.start_after
-        for op in ops:
+        for op in ops * order.quantity:
             workers = [r for r in resource_list if r.category == "Сотрудник" and r.r_type == op.worker_type]
             machines = [r for r in resource_list if r.category == "Станок" and r.r_type == op.machine_type] if op.machine_type else [None]
             if not workers or not machines: raise ValueError("Missing resource") 
@@ -119,7 +119,7 @@ class DataManager:
             durations[op.product_id] = durations.get(op.product_id, 0) + op.dur
 
         def priority(order):
-            duration = durations.get(order.product_id, 0)
+            duration = durations.get(order.product_id, 0) * order.quantity
             if rule == "FIFO":
                 return order.id
             if rule == "EDD":
